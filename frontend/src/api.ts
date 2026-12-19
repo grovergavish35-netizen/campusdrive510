@@ -12,10 +12,12 @@ import type {
   ErrorResponse
 } from "./types";
 
-const BASE_URL = "/api/v1";
+const BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || "/api/v1"
+).replace(/\/+$/, "");
+
 
 export class APIError extends Error {
-
   status: number;
   code: string;
 
@@ -24,7 +26,6 @@ export class APIError extends Error {
     code: string,
     message: string
   ) {
-
     super(message);
 
     this.name = "APIError";
@@ -33,16 +34,16 @@ export class APIError extends Error {
   }
 }
 
+
 async function handleError(
   response: Response
 ): Promise<never> {
-
   let errorData: ErrorResponse | undefined;
 
   try {
     errorData = await response.json();
   } catch {
-    // Some infrastructure errors may not return JSON.
+    // Infrastructure errors may not contain JSON.
   }
 
   throw new APIError(
@@ -53,12 +54,12 @@ async function handleError(
   );
 }
 
+
 async function request<T>(
   path: string,
   options: RequestInit = {},
   token?: string
 ): Promise<T> {
-
   const headers = new Headers(options.headers);
 
   if (
@@ -97,12 +98,12 @@ async function request<T>(
   return response.json() as Promise<T>;
 }
 
+
 async function download(
   path: string,
   filename: string,
   token: string
 ): Promise<void> {
-
   const response = await fetch(
     `${BASE_URL}${path}`,
     {
@@ -135,6 +136,7 @@ async function download(
   }, 1000);
 }
 
+
 export const api = {
 
   register(
@@ -150,6 +152,7 @@ export const api = {
     );
   },
 
+
   login(
     data: LoginRequest
   ): Promise<AuthResponse> {
@@ -163,6 +166,7 @@ export const api = {
     );
   },
 
+
   getTenant(
     token: string
   ): Promise<Tenant> {
@@ -173,6 +177,7 @@ export const api = {
       token
     );
   },
+
 
   createUser(
     token: string,
@@ -195,6 +200,7 @@ export const api = {
     );
   },
 
+
   getFiles(
     token: string
   ): Promise<FileRecord[]> {
@@ -205,6 +211,7 @@ export const api = {
       token
     );
   },
+
 
   getFile(
     token: string,
@@ -217,6 +224,7 @@ export const api = {
       token
     );
   },
+
 
   uploadFile(
     token: string,
@@ -237,6 +245,7 @@ export const api = {
     );
   },
 
+
   downloadFile(
     token: string,
     fileId: string,
@@ -249,6 +258,7 @@ export const api = {
       token
     );
   },
+
 
   deleteFile(
     token: string,
@@ -264,6 +274,7 @@ export const api = {
     );
   },
 
+
   getVersions(
     token: string,
     fileId: string
@@ -275,6 +286,7 @@ export const api = {
       token
     );
   },
+
 
   downloadVersion(
     token: string,
@@ -290,6 +302,7 @@ export const api = {
     );
   },
 
+
   restoreVersion(
     token: string,
     fileId: string,
@@ -304,6 +317,7 @@ export const api = {
       token
     );
   },
+
 
   createShareLink(
     token: string,
@@ -324,6 +338,7 @@ export const api = {
     );
   },
 
+
   downloadShare(
     token: string,
     shareToken: string,
@@ -336,6 +351,7 @@ export const api = {
       token
     );
   },
+
 
   revokeShareLink(
     token: string,
@@ -351,3 +367,14 @@ export const api = {
     );
   }
 };
+export const {
+  getTenant,
+  getFiles,
+  uploadFile,
+  downloadFile,
+  deleteFile,
+  getVersions,
+  downloadVersion,
+  restoreVersion
+} = api;
+
