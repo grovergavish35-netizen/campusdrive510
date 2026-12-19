@@ -20,15 +20,15 @@ import {
   RefreshCw,
   ShieldCheck,
   LoaderCircle,
-  LayoutGrid
+  LayoutGrid,
+  History
 } from "lucide-react";
 
 import { api, APIError } from "./api";
 
-import type {
-  Tenant,
-  FileRecord
-} from "./types";
+import type { Tenant, FileRecord } from "./types";
+
+import VersionHistory from "./VersionHistory";
 
 import "./Dashboard.css";
 
@@ -42,11 +42,7 @@ interface DashboardProps {
 
 function formatBytes(bytes: number): string {
 
-  if (bytes === 0) return "0 B";
-
-  if (bytes < 1000) {
-    return `${bytes} B`;
-  }
+  if (bytes < 1000) return `${bytes} B`;
 
   if (bytes < 1_000_000) {
     return `${(bytes / 1000).toFixed(1)} KB`;
@@ -73,7 +69,8 @@ function FileIcon({
 
   if (
     extension &&
-    ["jpg", "jpeg", "png", "webp", "gif"].includes(extension)
+    ["jpg", "jpeg", "png", "webp", "gif"]
+      .includes(extension)
   ) {
     return <FileImage size={21} />;
   }
@@ -97,18 +94,19 @@ export default function Dashboard({
 
   const [tenant, setTenant] = useState(initialTenant);
 
-  const [files, setFiles] = useState<FileRecord[]>([]);
+  const [files, setFiles] =
+    useState<FileRecord[]>([]);
+
+  const [selectedFileId, setSelectedFileId] =
+    useState<string | null>(null);
 
   const [search, setSearch] = useState("");
-
   const [sortBy, setSortBy] = useState("name");
 
   const [loading, setLoading] = useState(true);
-
   const [busy, setBusy] = useState(false);
 
   const [error, setError] = useState("");
-
   const [notice, setNotice] = useState("");
 
   const fileInput = useRef<HTMLInputElement>(null);
@@ -226,11 +224,9 @@ export default function Dashboard({
 
   async function handleDelete(file: FileRecord) {
 
-    const confirmed = window.confirm(
+    if (!window.confirm(
       `Delete "${file.filename}" and all its versions?`
-    );
-
-    if (!confirmed) return;
+    )) return;
 
     setBusy(true);
     setError("");
@@ -271,6 +267,10 @@ export default function Dashboard({
   const totalVersions = files.reduce(
     (total, file) => total + file.version,
     0
+  );
+
+  const selectedFile = files.find(
+    (file) => file.id === selectedFileId
   );
 
   const visibleFiles = files
@@ -329,10 +329,7 @@ export default function Dashboard({
             Overview
           </a>
 
-          <a
-            href="#files"
-            className="active"
-          >
+          <a href="#files" className="active">
             <FolderOpen size={19} />
             All files
           </a>
@@ -344,17 +341,11 @@ export default function Dashboard({
 
         </nav>
 
-        <div
-          className="sidebar-storage"
-          id="storage"
-        >
+        <div className="sidebar-storage" id="storage">
 
           <div className="sidebar-storage-heading">
-
             <HardDrive size={17} />
-
             <span>Storage</span>
-
           </div>
 
           <div className="dashboard-progress-track">
@@ -414,24 +405,17 @@ export default function Dashboard({
               disabled={busy || loading}
               onClick={() => void refresh()}
             >
-
               <RefreshCw size={18} />
-
             </button>
 
             <button
               className="dashboard-upload"
               disabled={busy}
-              onClick={() =>
-                fileInput.current?.click()
-              }
+              onClick={() => fileInput.current?.click()}
             >
 
               {busy
-                ? <LoaderCircle
-                    className="spinner"
-                    size={19}
-                  />
+                ? <LoaderCircle className="spinner" size={19} />
                 : <UploadCloud size={19} />}
 
               Upload file
@@ -525,6 +509,7 @@ export default function Dashboard({
           >
             {error}
           </div>
+
         )}
 
         {notice && (
@@ -536,6 +521,7 @@ export default function Dashboard({
             <ShieldCheck size={18} />
             {notice}
           </div>
+
         )}
 
         <section
@@ -546,8 +532,11 @@ export default function Dashboard({
           <div className="file-panel-header">
 
             <div>
+
               <h2>My files</h2>
+
               <p>{visibleFiles.length} files</p>
+
             </div>
 
             <div className="file-controls">
@@ -575,9 +564,7 @@ export default function Dashboard({
                 }
               >
 
-                <option value="name">
-                  Name
-                </option>
+                <option value="name">Name</option>
 
                 <option value="size">
                   Largest first
@@ -701,6 +688,19 @@ export default function Dashboard({
                         <div className="file-actions">
 
                           <button
+                            title="Version history"
+                            aria-label={
+                              `View versions of ${file.filename}`
+                            }
+                            disabled={busy}
+                            onClick={() =>
+                              setSelectedFileId(file.id)
+                            }
+                          >
+                            <History size={18} />
+                          </button>
+
+                          <button
                             title="Download file"
                             aria-label={
                               `Download ${file.filename}`
@@ -746,6 +746,21 @@ export default function Dashboard({
         </section>
 
       </main>
+
+      {selectedFile && (
+
+        <VersionHistory
+          key={selectedFile.id}
+          token={token}
+          file={selectedFile}
+          onClose={() =>
+            setSelectedFileId(null)
+          }
+          onChanged={refresh}
+          onUnauthorized={onLogout}
+        />
+
+      )}
 
     </div>
   );
