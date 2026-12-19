@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { FormEvent } from "react";
 
 import {
@@ -7,8 +7,6 @@ import {
   ArrowRight,
   Eye,
   EyeOff,
-  LogOut,
-  HardDrive,
   FolderLock,
   FileClock,
   Link2,
@@ -17,6 +15,8 @@ import {
 
 import { api } from "./api";
 import type { Plan, Tenant } from "./types";
+
+import Dashboard from "./Dashboard";
 
 import "./App.css";
 
@@ -41,15 +41,14 @@ function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const [token, setToken] = useState<string | null>(
-    null
-  );
+  const [token, setToken] =
+    useState<string | null>(null);
 
-  const [tenant, setTenant] = useState<Tenant | null>(
-    null
-  );
+  const [tenant, setTenant] =
+    useState<Tenant | null>(null);
 
   const registerMode = mode === "register";
+
 
   function switchMode() {
 
@@ -60,6 +59,7 @@ function App() {
     setError("");
     setNotice("");
   }
+
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>
@@ -122,96 +122,29 @@ function App() {
     }
   }
 
-  function logout() {
+
+  const logout = useCallback(() => {
 
     setToken(null);
     setTenant(null);
     setPassword("");
     setError("");
     setNotice("");
-  }
+
+  }, []);
+
 
   if (token && tenant) {
 
-    const percentage = Math.min(
-      100,
-      (tenant.used_bytes / tenant.quota_bytes) * 100
-    );
-
     return (
-
-      <main className="workspace-preview">
-
-        <header className="workspace-header">
-
-          <div className="brand">
-            <div className="brand-icon">
-              <Cloud size={24} />
-            </div>
-
-            <span>CampusDrive</span>
-          </div>
-
-          <button
-            className="logout-button"
-            onClick={logout}
-          >
-            <LogOut size={17} />
-            Sign out
-          </button>
-
-        </header>
-
-        <section className="workspace-content">
-
-          <span className="success-pill">
-            <ShieldCheck size={16} />
-            Authenticated
-          </span>
-
-          <h1>Welcome to {tenant.name}</h1>
-
-          <p className="muted">
-            Your workspace is securely connected.
-          </p>
-
-          <div className="storage-card">
-
-            <HardDrive size={26} />
-
-            <h2>Storage usage</h2>
-
-            <strong>
-              {(tenant.used_bytes / 1_000_000)
-                .toFixed(2)} MB
-            </strong>
-
-            <p className="muted">
-              of {tenant.quota_bytes / 1_000_000} MB
-            </p>
-
-            <div className="progress-track">
-
-              <div
-                className="progress-fill"
-                style={{
-                  width: `${percentage}%`
-                }}
-              />
-
-            </div>
-
-            <div className="plan-label">
-              {tenant.plan.toUpperCase()} PLAN
-            </div>
-
-          </div>
-
-        </section>
-
-      </main>
+      <Dashboard
+        token={token}
+        initialTenant={tenant}
+        onLogout={logout}
+      />
     );
   }
+
 
   return (
 
@@ -255,8 +188,11 @@ function App() {
               </span>
 
               <div>
+
                 <strong>Private workspaces</strong>
+
                 <p>Tenant-isolated file access</p>
+
               </div>
 
             </div>
@@ -268,8 +204,11 @@ function App() {
               </span>
 
               <div>
+
                 <strong>Version history</strong>
+
                 <p>Restore previous document versions</p>
+
               </div>
 
             </div>
@@ -281,8 +220,11 @@ function App() {
               </span>
 
               <div>
+
                 <strong>Secure sharing</strong>
+
                 <p>Expiring and revocable links</p>
+
               </div>
 
             </div>
@@ -318,6 +260,7 @@ function App() {
             {registerMode && (
 
               <label>
+
                 Workspace name
 
                 <input
@@ -334,6 +277,7 @@ function App() {
             )}
 
             <label>
+
               Workspace slug
 
               <input
@@ -352,6 +296,7 @@ function App() {
             </label>
 
             <label>
+
               Email address
 
               <input
@@ -368,6 +313,7 @@ function App() {
             </label>
 
             <label>
+
               Password
 
               <div className="password-input">
@@ -426,6 +372,7 @@ function App() {
                     setPlan(e.target.value as Plan)
                   }
                 >
+
                   <option value="free">
                     Free — 100 MB
                   </option>
@@ -441,14 +388,20 @@ function App() {
 
             {error && (
 
-              <div className="error-message" role="alert">
+              <div
+                className="error-message"
+                role="alert"
+              >
                 {error}
               </div>
             )}
 
             {notice && (
 
-              <div className="notice-message" role="status">
+              <div
+                className="notice-message"
+                role="status"
+              >
                 {notice}
               </div>
             )}
@@ -478,6 +431,7 @@ function App() {
 
                   <ArrowRight size={18} />
                 </>
+
               )}
 
             </button>
