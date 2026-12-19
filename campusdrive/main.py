@@ -9,9 +9,10 @@ from fastapi import (
     Depends,
     FastAPI,
     File,
+    Path,
     Request,
     Response,
-    UploadFile,
+    UploadFile
 )
 
 from fastapi.exceptions import RequestValidationError
@@ -37,7 +38,8 @@ from .models import Role
 
 from .repository import (
     TenantDirectory,
-    TenantRepository
+    TenantRepository,
+    backfill_versions
 )
 
 from .schemas import (
@@ -49,6 +51,9 @@ from .schemas import (
     TokenOut,
     UserCreate,
     UserOut,
+    VersionOut,
+    ShareCreate,
+    ShareOut,
     validate_filename
 )
 
@@ -66,6 +71,8 @@ from .storage import (
     object_key
 )
 
+from .share_repository import ShareRepository
+
 
 DUMMY_HASH = (
     "$argon2id$v=19$m=65536,t=3,p=4$"
@@ -73,12 +80,53 @@ DUMMY_HASH = (
     "dyFTKggPwpOVfL/QFWnZy2t2RrxJ4ZJAOvLHC356K04"
 )
 
+VersionNumber = Annotated[int, Path(ge=1)]
+
+ShareToken = Annotated[
+    str,
+    Path(min_length=1, max_length=2048)
+]
+
 
 def _chunks(stream: BinaryIO) -> Iterator[bytes]:
 
     with stream:
         while chunk := stream.read(1024 * 1024):
             yield chunk
+
+
+def _download(
+    storage: StorageBackend,
+    tenant_id: str,
+    file_id: str,
+    version: int,
+    filename: str,
+    size_bytes: int
+) -> StreamingResponse:
+
+    stream = storage.get(
+        object_key(
+            tenant_id,
+            file_id,
+            version
+        )
+    )
+
+    return StreamingResponse(
+        _chunks(stream),
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition":
+                "attachment; filename*=UTF-8''"
+                + quote(filename, safe=""),
+
+            "Content-Length": str(size_bytes),
+
+            "Cache-Control": "private, no-store",
+
+            "X-Content-Type-Options": "nosniff"
+        }
+    )
 
 
 def create_app(
@@ -103,16 +151,17 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
-        initialize_database(engine)
-
         try:
+            initialize_database(engine)
+            backfill_versions(sessions)
             yield
+
         finally:
             engine.dispose()
 
     app = FastAPI(
         title="CampusDrive",
-        version="0.1.0",
+        version="0.2.0",
         lifespan=lifespan
     )
 
@@ -210,6 +259,16 @@ def create_app(
             identity.tenant_id
         )
 
+    def share_repository(
+        identity: Principal = Depends(principal)
+    ) -> ShareRepository:
+
+        return ShareRepository(
+            sessions,
+            identity.tenant_id,
+            config
+        )
+
     def admin(
         identity: Principal = Depends(principal)
     ) -> Principal:
@@ -247,7 +306,7 @@ def create_app(
             admin=UserOut.model_validate(user)
         )
 
-    # Login
+    # Authentication
 
     @api.post(
         "/auth/token",
@@ -285,8 +344,6 @@ def create_app(
             expires_in=config.token_ttl_seconds
         )
 
-    # Current tenant information
-
     @api.get(
         "/tenants/me",
         response_model=TenantOut
@@ -299,7 +356,7 @@ def create_app(
             repo.tenant()
         )
 
-    # Admin-only user creation
+    # User management
 
     @api.post(
         "/users",
@@ -320,7 +377,7 @@ def create_app(
             )
         )
 
-    # File upload
+    # Upload or create a new version
 
     @api.post(
         "/files",
@@ -338,6 +395,7 @@ def create_app(
             )
 
         except ValueError as exc:
+
             raise APIError(
                 422,
                 "invalid_filename",
@@ -349,7 +407,7 @@ def create_app(
         file.file.seek(0)
 
         return FileOut.model_validate(
-            repo.create_file(
+            repo.upload_version(
                 filename,
                 size,
                 file.file,
@@ -357,7 +415,7 @@ def create_app(
             )
         )
 
-    # File listing
+    # List files
 
     @api.get(
         "/files",
@@ -387,7 +445,7 @@ def create_app(
             repo.get_file(str(file_id))
         )
 
-    # File download
+    # Latest version download
 
     @api.get(
         "/files/{file_id}/content",
@@ -400,34 +458,16 @@ def create_app(
 
         record = repo.get_file(str(file_id))
 
-        stream = backend.get(
-            object_key(
-                record.tenant_id,
-                record.id,
-                record.version
-            )
+        return _download(
+            backend,
+            record.tenant_id,
+            record.id,
+            record.version,
+            record.filename,
+            record.size_bytes
         )
 
-        return StreamingResponse(
-            _chunks(stream),
-            media_type="application/octet-stream",
-            headers={
-                "Content-Disposition":
-                    "attachment; filename*=UTF-8''"
-                    + quote(record.filename, safe=""),
-
-                "Content-Length":
-                    str(record.size_bytes),
-
-                "Cache-Control":
-                    "private, no-store",
-
-                "X-Content-Type-Options":
-                    "nosniff"
-            }
-        )
-
-    # File deletion
+    # Delete file and all versions
 
     @api.delete(
         "/files/{file_id}",
@@ -442,6 +482,139 @@ def create_app(
             str(file_id),
             backend
         )
+
+        return Response(status_code=204)
+
+    # Stage 2: Version history
+
+    @api.get(
+        "/files/{file_id}/versions",
+        response_model=list[VersionOut]
+    )
+    def list_versions(
+        file_id: UUID,
+        repo: TenantRepository = Depends(repository)
+    ) -> list[VersionOut]:
+
+        return [
+            VersionOut.model_validate(record)
+            for record in repo.list_versions(str(file_id))
+        ]
+
+    # Download specific version
+
+    @api.get(
+        "/files/{file_id}/versions/{version}/content",
+        response_class=StreamingResponse
+    )
+    def download_version(
+        file_id: UUID,
+        version: VersionNumber,
+        repo: TenantRepository = Depends(repository)
+    ) -> StreamingResponse:
+
+        record = repo.get_file(str(file_id))
+
+        version_record = repo.get_version(
+            str(file_id),
+            version
+        )
+
+        return _download(
+            backend,
+            version_record.tenant_id,
+            version_record.file_id,
+            version_record.version,
+            record.filename,
+            version_record.size_bytes
+        )
+
+    # Restore old version
+
+    @api.post(
+        "/files/{file_id}/versions/{version}/restore",
+        response_model=FileOut,
+        status_code=201
+    )
+    def restore_version(
+        file_id: UUID,
+        version: VersionNumber,
+        repo: TenantRepository = Depends(repository)
+    ) -> FileOut:
+
+        return FileOut.model_validate(
+            repo.restore_version(
+                str(file_id),
+                version,
+                backend
+            )
+        )
+
+    # Create share link
+
+    @api.post(
+        "/files/{file_id}/versions/{version}/share-links",
+        response_model=ShareOut,
+        status_code=201
+    )
+    def create_share_link(
+        file_id: UUID,
+        version: VersionNumber,
+        body: ShareCreate,
+        repo: ShareRepository = Depends(share_repository)
+    ) -> ShareOut:
+
+        token, claims = repo.create(
+            str(file_id),
+            version,
+            body.expires_in
+        )
+
+        return ShareOut(
+            link_id=claims.link_id,
+            file_id=claims.file_id,
+            version=claims.version,
+            token=token,
+            expires_at=claims.expires_at,
+            download_url=(
+                f"/api/v1/share-links/{token}/content"
+            )
+        )
+
+    # Redeem share link
+
+    @api.get(
+        "/share-links/{token}/content",
+        response_class=StreamingResponse
+    )
+    def redeem_share_link(
+        token: ShareToken,
+        repo: ShareRepository = Depends(share_repository)
+    ) -> StreamingResponse:
+
+        record, version = repo.redeem(token)
+
+        return _download(
+            backend,
+            version.tenant_id,
+            version.file_id,
+            version.version,
+            record.filename,
+            version.size_bytes
+        )
+
+    # Revoke share link
+
+    @api.delete(
+        "/share-links/{token}",
+        status_code=204
+    )
+    def revoke_share_link(
+        token: ShareToken,
+        repo: ShareRepository = Depends(share_repository)
+    ) -> Response:
+
+        repo.revoke(token)
 
         return Response(status_code=204)
 

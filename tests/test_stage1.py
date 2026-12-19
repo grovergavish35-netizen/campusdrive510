@@ -86,6 +86,8 @@ def upload(
     )
 
 
+# Test 1: Complete file lifecycle
+
 def test_file_lifecycle(setup):
 
     client, settings = setup
@@ -151,6 +153,8 @@ def test_file_lifecycle(setup):
     ).json()["used_bytes"] == 0
 
 
+# Test 2: Tenant isolation
+
 def test_tenant_isolation(setup):
 
     client, _ = setup
@@ -198,6 +202,8 @@ def test_tenant_isolation(setup):
     ).content == b"hello"
 
 
+# Test 3: Role-based access control
+
 def test_member_permissions(setup):
 
     client, _ = setup
@@ -235,7 +241,9 @@ def test_member_permissions(setup):
     ).status_code == 201
 
 
-def test_duplicate_filename_and_invalid_filename(setup):
+# Test 4: Duplicate filename creates a new version
+
+def test_duplicate_filename_creates_version(setup):
 
     client, _ = setup
 
@@ -243,15 +251,17 @@ def test_duplicate_filename_and_invalid_filename(setup):
 
     headers = login(client, "coding-club")
 
-    assert upload(
-        client,
-        headers
-    ).status_code == 201
+    first = upload(client, headers)
 
-    assert upload(
-        client,
-        headers
-    ).status_code == 409
+    assert first.status_code == 201
+    assert first.json()["version"] == 1
+
+    second = upload(client, headers)
+
+    assert second.status_code == 201
+    assert second.json()["version"] == 2
+
+    assert first.json()["id"] == second.json()["id"]
 
     assert upload(
         client,
@@ -262,8 +272,10 @@ def test_duplicate_filename_and_invalid_filename(setup):
     assert client.get(
         "/api/v1/tenants/me",
         headers=headers
-    ).json()["used_bytes"] == 5
+    ).json()["used_bytes"] == 10
 
+
+# Test 5: Missing and tampered JWT
 
 def test_auth_required_and_tampered_token(setup):
 
@@ -295,6 +307,8 @@ def test_auth_required_and_tampered_token(setup):
     assert response.status_code == 401
 
 
+# Test 6: Free and pro plan quotas
+
 def test_plan_quotas(setup):
 
     client, _ = setup
@@ -322,6 +336,8 @@ def test_plan_quotas(setup):
         == Plan.PRO.quota_bytes
     )
 
+
+# Test 7: Concurrent quota enforcement
 
 def test_quota_and_concurrent_uploads(setup, monkeypatch):
 
@@ -385,6 +401,8 @@ def test_quota_and_concurrent_uploads(setup, monkeypatch):
     ).status_code == 413
 
 
+# Test 8: Persistent login rate limiting
+
 def test_login_limit(tmp_path):
 
     settings = Settings(
@@ -417,6 +435,8 @@ def test_login_limit(tmp_path):
             response.headers["Retry-After"]
         ) > 0
 
+
+# Test 9: Stateless cross-instance persistence
 
 def test_persistence_and_cross_instance(setup):
 
