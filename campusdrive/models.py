@@ -4,11 +4,16 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     ForeignKey,
+    ForeignKeyConstraint,
     String,
-    UniqueConstraint,
+    UniqueConstraint
 )
 
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    mapped_column
+)
 
 
 class Plan(StrEnum):
@@ -17,7 +22,11 @@ class Plan(StrEnum):
 
     @property
     def quota_bytes(self) -> int:
-        return 100_000_000 if self == Plan.FREE else 1_000_000_000
+        return (
+            100_000_000
+            if self == Plan.FREE
+            else 1_000_000_000
+        )
 
 
 class Role(StrEnum):
@@ -30,6 +39,7 @@ class Base(DeclarativeBase):
 
 
 class Tenant(Base):
+
     __tablename__ = "tenants"
 
     __table_args__ = (
@@ -67,6 +77,7 @@ class Tenant(Base):
 
 
 class User(Base):
+
     __tablename__ = "users"
 
     __table_args__ = (
@@ -96,6 +107,7 @@ class User(Base):
 
 
 class FileRecord(Base):
+
     __tablename__ = "files"
 
     __table_args__ = (
@@ -125,7 +137,65 @@ class FileRecord(Base):
     )
 
 
+class FileVersion(Base):
+
+    __tablename__ = "file_versions"
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "file_id"],
+            ["files.tenant_id", "files.id"],
+            ondelete="CASCADE"
+        ),
+        CheckConstraint("version >= 1"),
+        CheckConstraint("size_bytes >= 0"),
+        CheckConstraint("created_at >= 0"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), primary_key=True
+    )
+
+    file_id: Mapped[str] = mapped_column(
+        String(36), primary_key=True
+    )
+
+    version: Mapped[int] = mapped_column(
+        primary_key=True
+    )
+
+    size_bytes: Mapped[int] = mapped_column(
+        BigInteger, nullable=False
+    )
+
+    created_at: Mapped[int] = mapped_column(
+        BigInteger, nullable=False
+    )
+
+
+class RevokedLink(Base):
+
+    __tablename__ = "revoked_links"
+
+    __table_args__ = (
+        CheckConstraint("expires_at >= 0"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id"), primary_key=True
+    )
+
+    link_id: Mapped[str] = mapped_column(
+        String(36), primary_key=True
+    )
+
+    expires_at: Mapped[int] = mapped_column(
+        BigInteger, nullable=False
+    )
+
+
 class LoginLimit(Base):
+
     __tablename__ = "login_limits"
 
     tenant_id: Mapped[str] = mapped_column(
