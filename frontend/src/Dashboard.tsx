@@ -1,37 +1,36 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState
-} from "react";
-
+import { useEffect, useRef, useState } from "react";
 import {
   Cloud,
   FolderOpen,
+  LayoutDashboard,
   HardDrive,
-  Search,
+  ShieldCheck,
+  FileText,
   UploadCloud,
   Download,
   Trash2,
-  LogOut,
-  FileText,
-  FileImage,
-  FileArchive,
+  History,
+  Search,
   RefreshCw,
-  ShieldCheck,
-  LoaderCircle,
-  LayoutGrid,
-  History
+  LogOut,
 } from "lucide-react";
 
-import { api, APIError } from "./api";
+import {
+  getTenant,
+  getFiles,
+  uploadFile,
+  downloadFile,
+  deleteFile,
+  getVersions,
+  downloadVersion,
+  restoreVersion,
+  APIError,
+} from "./api";
 
 import type { Tenant, FileRecord } from "./types";
 
-import VersionHistory from "./VersionHistory";
-
+import ShareCenter from "./ShareCenter";
 import "./Dashboard.css";
-
 
 interface DashboardProps {
   token: string;
@@ -39,293 +38,321 @@ interface DashboardProps {
   onLogout: () => void;
 }
 
+type SortOption = "name" | "size" | "version";
+
+type VersionList = Awaited<ReturnType<typeof getVersions>>;
 
 function formatBytes(bytes: number): string {
+  if (bytes === 0) return "0 B";
 
-  if (bytes < 1000) return `${bytes} B`;
+  const units = ["B", "KB", "MB", "GB", "TB"];
 
-  if (bytes < 1_000_000) {
-    return `${(bytes / 1000).toFixed(1)} KB`;
-  }
+  const index = Math.min(
+    Math.floor(Math.log(bytes) / Math.log(1024)),
+    units.length - 1
+  );
 
-  if (bytes < 1_000_000_000) {
-    return `${(bytes / 1_000_000).toFixed(2)} MB`;
-  }
-
-  return `${(bytes / 1_000_000_000).toFixed(2)} GB`;
+  return `${(bytes / Math.pow(1024, index)).toFixed(2)} ${units[index]}`;
 }
-
-
-function FileIcon({
-  filename
-}: {
-  filename: string
-}) {
-
-  const extension = filename
-    .split(".")
-    .pop()
-    ?.toLowerCase();
-
-  if (
-    extension &&
-    ["jpg", "jpeg", "png", "webp", "gif"]
-      .includes(extension)
-  ) {
-    return <FileImage size={21} />;
-  }
-
-  if (
-    extension &&
-    ["zip", "rar", "7z"].includes(extension)
-  ) {
-    return <FileArchive size={21} />;
-  }
-
-  return <FileText size={21} />;
-}
-
 
 export default function Dashboard({
   token,
   initialTenant,
-  onLogout
+  onLogout,
 }: DashboardProps) {
-
   const [tenant, setTenant] = useState(initialTenant);
 
-  const [files, setFiles] =
-    useState<FileRecord[]>([]);
-
-  const [selectedFileId, setSelectedFileId] =
-    useState<string | null>(null);
-
-  const [search, setSearch] = useState("");
-  const [sortBy, setSortBy] = useState("name");
+  const [files, setFiles] = useState<FileRecord[]>([]);
 
   const [loading, setLoading] = useState(true);
+
   const [busy, setBusy] = useState(false);
 
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
 
-  const fileInput = useRef<HTMLInputElement>(null);
+  const [success, setSuccess] = useState("");
 
+  const [search, setSearch] = useState("");
 
-  const handleError = useCallback((err: unknown) => {
+  const [sortBy, setSortBy] = useState<SortOption>("name");
 
-    if (
-      err instanceof APIError &&
-      err.status === 401
-    ) {
+  const [selectedFile, setSelectedFile] =
+    useState<FileRecord | null>(null);
 
+  const [versions, setVersions] = useState<VersionList>([]);
+
+  const [versionLoading, setVersionLoading] = useState(false);
+
+  const uploadInput = useRef<HTMLInputElement>(null);
+
+  const versionDialog = useRef<HTMLDialogElement>(null);
+
+  function handleError(err: unknown) {
+    if (err instanceof APIError && err.status === 401) {
       onLogout();
-
       return;
     }
 
     setError(
       err instanceof Error
         ? err.message
-        : "Something went wrong"
+        : "Something went wrong."
     );
+  }
 
-  }, [onLogout]);
-
-
-  const refresh = useCallback(async () => {
+  async function refreshDashboard() {
+    setLoading(true);
+    setError("");
 
     try {
-
-      const [tenantData, fileData] =
-        await Promise.all([
-          api.getTenant(token),
-          api.getFiles(token)
-        ]);
+      const [tenantData, fileData] = await Promise.all([
+        getTenant(token),
+        getFiles(token),
+      ]);
 
       setTenant(tenantData);
       setFiles(fileData);
-
     } catch (err) {
-
       handleError(err);
-
     } finally {
-
       setLoading(false);
     }
-
-  }, [token, handleError]);
-
+  }
 
   useEffect(() => {
+    let cancelled = false;
 
-    void refresh();
+    async function load() {
+      try {
+        const [tenantData, fileData] = await Promise.all([
+          getTenant(token),
+          getFiles(token),
+        ]);
 
-  }, [refresh]);
+        if (!cancelled) {
+          setTenant(tenantData);
+          setFiles(fileData);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          if (err instanceof APIError && err.status === 401) {
+            onLogout();
+          } else {
+            setError(
+              err instanceof Error
+                ? err.message
+                : "Unable to load workspace."
+            );
+          }
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
 
+    void load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, onLogout]);
 
   async function handleUpload(file: File) {
-
     setBusy(true);
     setError("");
-    setNotice("");
+    setSuccess("");
 
     try {
+      await uploadFile(token, file);
 
-      const record = await api.uploadFile(
-        token,
-        file
-      );
+      setSuccess(`${file.name} uploaded successfully.`);
 
-      setNotice(
-        `${record.filename} — version ${record.version} uploaded.`
-      );
-
-      await refresh();
-
+      await refreshDashboard();
     } catch (err) {
-
       handleError(err);
-
     } finally {
-
       setBusy(false);
+
+      if (uploadInput.current) {
+        uploadInput.current.value = "";
+      }
     }
   }
-
 
   async function handleDownload(file: FileRecord) {
-
-    setBusy(true);
     setError("");
-    setNotice("");
 
     try {
-
-      await api.downloadFile(
-        token,
-        file.id,
-        file.filename
-      );
-
-      setNotice("Download started.");
-
+      await downloadFile(token, file.id, file.filename);
     } catch (err) {
-
       handleError(err);
-
-    } finally {
-
-      setBusy(false);
     }
   }
-
 
   async function handleDelete(file: FileRecord) {
+    const confirmed = window.confirm(
+      `Delete "${file.filename}" and its version history?`
+    );
 
-    if (!window.confirm(
-      `Delete "${file.filename}" and all its versions?`
-    )) return;
+    if (!confirmed) return;
 
     setBusy(true);
     setError("");
-    setNotice("");
+    setSuccess("");
 
     try {
+      await deleteFile(token, file.id);
 
-      await api.deleteFile(
-        token,
-        file.id
-      );
+      setSuccess("File deleted successfully.");
 
-      setNotice(`${file.filename} deleted.`);
-
-      await refresh();
-
+      await refreshDashboard();
     } catch (err) {
-
       handleError(err);
-
     } finally {
-
       setBusy(false);
     }
   }
 
+  async function openVersions(file: FileRecord) {
+    setSelectedFile(file);
+    setVersions([]);
+    setVersionLoading(true);
+    setError("");
 
-  const usedPercentage = Math.min(
-    100,
-    (tenant.used_bytes / tenant.quota_bytes) * 100
-  );
+    versionDialog.current?.showModal();
+
+    try {
+      const result = await getVersions(token, file.id);
+
+      setVersions(result);
+    } catch (err) {
+      handleError(err);
+      closeVersions();
+    } finally {
+      setVersionLoading(false);
+    }
+  }
+
+  function closeVersions() {
+    versionDialog.current?.close();
+    setSelectedFile(null);
+    setVersions([]);
+  }
+
+  async function handleVersionDownload(version: number) {
+    if (!selectedFile) return;
+
+    try {
+      await downloadVersion(
+        token,
+        selectedFile.id,
+        version,
+        selectedFile.filename
+      );
+    } catch (err) {
+      handleError(err);
+    }
+  }
+
+  async function handleRestore(version: number) {
+    if (!selectedFile) return;
+
+    const confirmed = window.confirm(
+      `Restore version ${version}? This will create a new version.`
+    );
+
+    if (!confirmed) return;
+
+    setBusy(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      await restoreVersion(
+        token,
+        selectedFile.id,
+        version
+      );
+
+      closeVersions();
+
+      setSuccess(`Version ${version} restored successfully.`);
+
+      await refreshDashboard();
+    } catch (err) {
+      handleError(err);
+      closeVersions();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const availableBytes = Math.max(
     0,
     tenant.quota_bytes - tenant.used_bytes
   );
 
+  const storagePercent =
+    tenant.quota_bytes > 0
+      ? Math.min(
+          100,
+          (tenant.used_bytes / tenant.quota_bytes) * 100
+        )
+      : 0;
+
   const totalVersions = files.reduce(
     (total, file) => total + file.version,
     0
   );
 
-  const selectedFile = files.find(
-    (file) => file.id === selectedFileId
-  );
-
   const visibleFiles = files
     .filter((file) =>
-      file.filename
-        .toLowerCase()
-        .includes(search.toLowerCase())
+      file.filename.toLowerCase().includes(search.toLowerCase())
     )
     .sort((a, b) => {
-
       if (sortBy === "size") {
         return b.size_bytes - a.size_bytes;
       }
 
-      if (sortBy === "versions") {
+      if (sortBy === "version") {
         return b.version - a.version;
       }
 
       return a.filename.localeCompare(b.filename);
     });
 
-
   return (
+    <div className="dashboard-layout">
 
-    <div className="dashboard-shell">
+      {/* Sidebar */}
 
       <aside className="dashboard-sidebar">
 
-        <div className="dashboard-brand">
-
-          <div className="dashboard-logo">
-            <Cloud size={24} />
+        <div className="sidebar-brand">
+          <div className="brand-icon">
+            <Cloud size={26} />
           </div>
 
-          <strong>CampusDrive</strong>
-
+          <h2>CampusDrive</h2>
         </div>
 
-        <div className="workspace-selector">
-
+        <div className="workspace-card">
           <div className="workspace-avatar">
             {tenant.name.charAt(0).toUpperCase()}
           </div>
 
-          <div className="workspace-info">
+          <div>
             <strong>{tenant.name}</strong>
-            <span>{tenant.slug}</span>
+            <p>{tenant.slug}</p>
           </div>
-
         </div>
 
         <nav className="sidebar-nav">
 
           <a href="#overview">
-            <LayoutGrid size={19} />
+            <LayoutDashboard size={19} />
             Overview
           </a>
 
@@ -339,218 +366,201 @@ export default function Dashboard({
             Storage
           </a>
 
+          <a href="#sharing">
+            <ShieldCheck size={19} />
+            Secure sharing
+          </a>
+
         </nav>
 
-        <div className="sidebar-storage" id="storage">
+        <div className="sidebar-bottom">
 
-          <div className="sidebar-storage-heading">
-            <HardDrive size={17} />
-            <span>Storage</span>
-          </div>
+          <div className="storage-card" id="storage">
 
-          <div className="dashboard-progress-track">
+            <div className="storage-title">
+              <HardDrive size={18} />
+              Storage
+            </div>
 
             <div
-              className="dashboard-progress-fill"
-              style={{
-                width: `${usedPercentage}%`
-              }}
-            />
+              className="storage-progress"
+              role="progressbar"
+              aria-label="Storage usage"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(storagePercent)}
+            >
+              <div
+                className="storage-progress-fill"
+                style={{ width: `${storagePercent}%` }}
+              />
+            </div>
+
+            <p>
+              {formatBytes(tenant.used_bytes)} /{" "}
+              {formatBytes(tenant.quota_bytes)}
+            </p>
+
+            <strong className="plan-label">
+              {tenant.plan.toUpperCase()} PLAN
+            </strong>
 
           </div>
 
-          <p>
-            {formatBytes(tenant.used_bytes)}
-            {" / "}
-            {formatBytes(tenant.quota_bytes)}
-          </p>
-
-          <span className="dashboard-plan">
-            {tenant.plan.toUpperCase()} PLAN
-          </span>
+          <button
+            className="logout-button"
+            onClick={onLogout}
+          >
+            <LogOut size={19} />
+            Sign out
+          </button>
 
         </div>
 
-        <button
-          className="sidebar-logout"
-          onClick={onLogout}
-        >
-
-          <LogOut size={18} />
-          Sign out
-
-        </button>
-
       </aside>
+
+      {/* Main content */}
 
       <main className="dashboard-main">
 
-        <header className="dashboard-topbar">
+        <header className="dashboard-header">
 
           <div>
-
-            <div className="dashboard-breadcrumb">
+            <p className="breadcrumb">
               Workspace / {tenant.name}
-            </div>
+            </p>
 
             <h1>File vault</h1>
-
           </div>
 
-          <div className="dashboard-top-actions">
+          <div className="header-actions">
 
             <button
-              className="dashboard-refresh"
+              className="icon-button"
+              onClick={refreshDashboard}
+              disabled={loading || busy}
+              title="Refresh workspace"
               aria-label="Refresh workspace"
-              disabled={busy || loading}
-              onClick={() => void refresh()}
             >
-              <RefreshCw size={18} />
+              <RefreshCw size={20} />
             </button>
 
             <button
-              className="dashboard-upload"
+              className="primary-button"
               disabled={busy}
-              onClick={() => fileInput.current?.click()}
+              onClick={() => uploadInput.current?.click()}
             >
-
-              {busy
-                ? <LoaderCircle className="spinner" size={19} />
-                : <UploadCloud size={19} />}
-
-              Upload file
-
+              <UploadCloud size={21} />
+              {busy ? "Processing..." : "Upload file"}
             </button>
 
-            <input
-              type="file"
-              ref={fileInput}
-              hidden
-              onChange={(event) => {
-
-                const file = event.target.files?.[0];
-
-                event.target.value = "";
-
-                if (file && !busy) {
-                  void handleUpload(file);
-                }
-              }}
-            />
-
           </div>
+
+          <input
+            ref={uploadInput}
+            type="file"
+            hidden
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+
+              if (file) {
+                void handleUpload(file);
+              }
+            }}
+          />
 
         </header>
 
-        <section
-          id="overview"
-          className="dashboard-stats"
-        >
+        {/* Overview statistics */}
 
-          <article className="dashboard-stat">
+        <section className="stats-grid" id="overview">
 
+          <div className="stat-card">
             <div className="stat-icon purple">
-              <FolderOpen size={22} />
+              <FolderOpen size={24} />
             </div>
+            <p>Total files</p>
+            <h2>{files.length}</h2>
+          </div>
 
-            <span>Total files</span>
-
-            <strong>{files.length}</strong>
-
-          </article>
-
-          <article className="dashboard-stat">
-
+          <div className="stat-card">
             <div className="stat-icon blue">
-              <HardDrive size={22} />
+              <HardDrive size={24} />
             </div>
+            <p>Storage used</p>
+            <h2>{formatBytes(tenant.used_bytes)}</h2>
+          </div>
 
-            <span>Storage used</span>
-
-            <strong>
-              {formatBytes(tenant.used_bytes)}
-            </strong>
-
-          </article>
-
-          <article className="dashboard-stat">
-
+          <div className="stat-card">
             <div className="stat-icon green">
-              <ShieldCheck size={22} />
+              <ShieldCheck size={24} />
             </div>
+            <p>Available storage</p>
+            <h2>{formatBytes(availableBytes)}</h2>
+          </div>
 
-            <span>Available storage</span>
-
-            <strong>
-              {formatBytes(availableBytes)}
-            </strong>
-
-          </article>
-
-          <article className="dashboard-stat">
-
-            <div className="stat-icon orange">
-              <FileText size={22} />
+          <div className="stat-card">
+            <div className="stat-icon yellow">
+              <FileText size={24} />
             </div>
-
-            <span>Total versions</span>
-
-            <strong>{totalVersions}</strong>
-
-          </article>
+            <p>Total versions</p>
+            <h2>{totalVersions}</h2>
+          </div>
 
         </section>
 
+        {/* Feedback messages */}
+
         {error && (
-
-          <div
-            className="dashboard-alert error"
-            role="alert"
-          >
+          <div className="error-message" role="alert">
             {error}
-          </div>
 
+            <button
+              onClick={() => setError("")}
+              aria-label="Dismiss error"
+            >
+              ×
+            </button>
+          </div>
         )}
 
-        {notice && (
+        {success && (
+          <div className="success-message" role="status">
+            {success}
 
-          <div
-            className="dashboard-alert success"
-            role="status"
-          >
-            <ShieldCheck size={18} />
-            {notice}
+            <button
+              onClick={() => setSuccess("")}
+              aria-label="Dismiss notification"
+            >
+              ×
+            </button>
           </div>
-
         )}
 
-        <section
-          className="dashboard-file-panel"
-          id="files"
-        >
+        {/* Files */}
 
-          <div className="file-panel-header">
+        <section className="files-panel" id="files">
+
+          <div className="files-toolbar">
 
             <div>
-
               <h2>My files</h2>
-
-              <p>{visibleFiles.length} files</p>
-
+              <p>{files.length} files</p>
             </div>
 
-            <div className="file-controls">
+            <div className="files-controls">
 
-              <div className="dashboard-search">
+              <div className="search-box">
 
-                <Search size={18} />
+                <Search size={19} />
 
                 <input
-                  aria-label="Search files"
+                  type="search"
                   placeholder="Search files..."
+                  aria-label="Search files"
                   value={search}
-                  onChange={(e) =>
-                    setSearch(e.target.value)
+                  onChange={(event) =>
+                    setSearch(event.target.value)
                   }
                 />
 
@@ -559,21 +569,13 @@ export default function Dashboard({
               <select
                 aria-label="Sort files"
                 value={sortBy}
-                onChange={(e) =>
-                  setSortBy(e.target.value)
+                onChange={(event) =>
+                  setSortBy(event.target.value as SortOption)
                 }
               >
-
                 <option value="name">Name</option>
-
-                <option value="size">
-                  Largest first
-                </option>
-
-                <option value="versions">
-                  Most versions
-                </option>
-
+                <option value="size">Size</option>
+                <option value="version">Version</option>
               </select>
 
             </div>
@@ -582,69 +584,55 @@ export default function Dashboard({
 
           {loading ? (
 
-            <div className="dashboard-empty">
+            <div className="empty-state">
+              <RefreshCw size={38} />
+              <h3>Loading workspace...</h3>
+            </div>
 
-              <LoaderCircle
-                className="spinner"
-                size={34}
-              />
+          ) : files.length === 0 ? (
 
-              <p>Loading files...</p>
+            <div className="empty-state">
+
+              <div className="empty-icon">
+                <FolderOpen size={48} />
+              </div>
+
+              <h3>Your vault is empty</h3>
+
+              <p>Upload your first file to get started.</p>
+
+              <button
+                className="primary-button"
+                disabled={busy}
+                onClick={() => uploadInput.current?.click()}
+              >
+                <UploadCloud size={20} />
+                Upload file
+              </button>
 
             </div>
 
           ) : visibleFiles.length === 0 ? (
 
-            <div className="dashboard-empty">
-
-              <div className="empty-folder-icon">
-                <FolderOpen size={43} />
-              </div>
-
-              <h3>
-                {search
-                  ? "No matching files"
-                  : "Your vault is empty"}
-              </h3>
-
-              <p>
-                {search
-                  ? "Try a different filename."
-                  : "Upload your first file to get started."}
-              </p>
-
-              {!search && (
-
-                <button
-                  className="dashboard-upload"
-                  disabled={busy}
-                  onClick={() =>
-                    fileInput.current?.click()
-                  }
-                >
-                  <UploadCloud size={18} />
-                  Upload file
-                </button>
-
-              )}
-
+            <div className="empty-state">
+              <Search size={36} />
+              <h3>No matching files</h3>
+              <p>Try a different search.</p>
             </div>
 
           ) : (
 
-            <div className="file-table-scroll">
+            <div className="table-wrapper">
 
-              <table className="dashboard-file-table">
+              <table className="files-table">
 
                 <thead>
-
                   <tr>
-                    <th>File name</th>
-                    <th>Current size</th>
+                    <th>Name</th>
+                    <th>Size</th>
                     <th>Version</th>
                     <th>Actions</th>
                   </tr>
-
                 </thead>
 
                 <tbody>
@@ -654,21 +642,10 @@ export default function Dashboard({
                     <tr key={file.id}>
 
                       <td>
-
-                        <div className="filename-cell">
-
-                          <div className="file-type-icon">
-
-                            <FileIcon
-                              filename={file.filename}
-                            />
-
-                          </div>
-
+                        <div className="file-name">
+                          <FileText size={23} />
                           <span>{file.filename}</span>
-
                         </div>
-
                       </td>
 
                       <td>
@@ -676,11 +653,9 @@ export default function Dashboard({
                       </td>
 
                       <td>
-
-                        <span className="version-tag">
+                        <span className="version-badge">
                           v{file.version}
                         </span>
-
                       </td>
 
                       <td>
@@ -688,41 +663,31 @@ export default function Dashboard({
                         <div className="file-actions">
 
                           <button
-                            title="Version history"
-                            aria-label={
-                              `View versions of ${file.filename}`
-                            }
-                            disabled={busy}
-                            onClick={() =>
-                              setSelectedFileId(file.id)
-                            }
-                          >
-                            <History size={18} />
-                          </button>
-
-                          <button
+                            className="icon-button"
                             title="Download file"
-                            aria-label={
-                              `Download ${file.filename}`
-                            }
+                            aria-label={`Download ${file.filename}`}
                             disabled={busy}
-                            onClick={() =>
-                              void handleDownload(file)
-                            }
+                            onClick={() => handleDownload(file)}
                           >
                             <Download size={18} />
                           </button>
 
                           <button
-                            className="delete-action"
-                            title="Delete file"
-                            aria-label={
-                              `Delete ${file.filename}`
-                            }
+                            className="icon-button"
+                            title="Version history"
+                            aria-label={`Versions of ${file.filename}`}
                             disabled={busy}
-                            onClick={() =>
-                              void handleDelete(file)
-                            }
+                            onClick={() => openVersions(file)}
+                          >
+                            <History size={18} />
+                          </button>
+
+                          <button
+                            className="icon-button danger"
+                            title="Delete file"
+                            aria-label={`Delete ${file.filename}`}
+                            disabled={busy}
+                            onClick={() => handleDelete(file)}
                           >
                             <Trash2 size={18} />
                           </button>
@@ -745,22 +710,111 @@ export default function Dashboard({
 
         </section>
 
-      </main>
+        {/* Secure Sharing */}
 
-      {selectedFile && (
-
-        <VersionHistory
-          key={selectedFile.id}
+        <ShareCenter
           token={token}
-          file={selectedFile}
-          onClose={() =>
-            setSelectedFileId(null)
-          }
-          onChanged={refresh}
+          files={files}
           onUnauthorized={onLogout}
         />
 
-      )}
+        {/* Version History */}
+
+        <dialog
+          ref={versionDialog}
+          className="version-modal"
+          onCancel={closeVersions}
+        >
+
+          <div className="version-modal-header">
+
+            <div>
+              <h2>Version history</h2>
+              <p>{selectedFile?.filename}</p>
+            </div>
+
+            <button
+              className="icon-button"
+              aria-label="Close version history"
+              onClick={closeVersions}
+            >
+              ×
+            </button>
+
+          </div>
+
+          {versionLoading ? (
+
+            <p>Loading versions...</p>
+
+          ) : (
+
+            <div className="version-list">
+
+              {versions.map((version) => (
+
+                <div
+                  className="version-row"
+                  key={version.version}
+                >
+
+                  <div>
+
+                    <strong>
+                      Version {version.version}
+                    </strong>
+
+                    <p>{formatBytes(version.size_bytes)}</p>
+
+                    {version.version === selectedFile?.version && (
+                      <span className="version-badge">
+                        Latest
+                      </span>
+                    )}
+
+                  </div>
+
+                  <div className="file-actions">
+
+                    <button
+                      className="icon-button"
+                      title="Download version"
+                      disabled={busy}
+                      onClick={() =>
+                        handleVersionDownload(version.version)
+                      }
+                    >
+                      <Download size={18} />
+                    </button>
+
+                    <button
+                      className="icon-button"
+                      title="Restore version"
+                      disabled={
+                        busy ||
+                        version.version === selectedFile?.version
+                      }
+                      onClick={() =>
+                        handleRestore(version.version)
+                      }
+                    >
+                      <History size={18} />
+                      Restore
+                    </button>
+
+                  </div>
+
+                </div>
+
+              ))}
+
+            </div>
+
+          )}
+
+        </dialog>
+
+      </main>
 
     </div>
   );

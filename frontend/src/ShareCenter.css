@@ -1,0 +1,199 @@
+.share-center {
+  margin-top: 25px;
+  background: #111a28;
+  border: 1px solid #263246;
+  border-radius: 15px;
+  overflow: hidden;
+}
+
+.share-center-header {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 20px;
+  border-bottom: 1px solid #263246;
+}
+
+.share-heading-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #5865f220;
+  color: #a5b4fc;
+}
+
+.share-center-header h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.share-center-header p {
+  color: #94a3b8;
+  font-size: 12px;
+  margin: 5px 0 0;
+}
+
+.share-center-body {
+  padding: 20px;
+}
+
+.share-center-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.share-card {
+  min-width: 0;
+  padding: 20px;
+  background: #141d2b;
+  border-radius: 12px;
+  border: 1px solid #293548;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.share-card h3 {
+  margin: 0;
+  font-weight: 650;
+  font-size: 15px;
+}
+
+.share-card label {
+  display: grid;
+  gap: 8px;
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
+.share-card input,
+.share-card select,
+.share-card textarea {
+  width: 100%;
+  color: #e8edf5;
+  background: #0b1320;
+  border: 1px solid #303e53;
+  border-radius: 9px;
+  padding: 12px;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.share-card textarea {
+  resize: vertical;
+  overflow-wrap: anywhere;
+}
+
+.share-card input:focus,
+.share-card select:focus,
+.share-card textarea:focus {
+  border-color: #7582ff;
+  box-shadow: 0 0 0 3px #5865f222;
+}
+
+.share-primary-button,
+.share-secondary-button,
+.share-revoke-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 41px;
+  padding: 10px 13px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.share-primary-button {
+  background: #5865f2;
+  border: 1px solid transparent;
+  color: white;
+}
+
+.share-primary-button:hover:not(:disabled) {
+  background: #6d79ff;
+}
+
+.share-secondary-button {
+  background: #1c2738;
+  color: #a5b4fc;
+  border: 1px solid #303e53;
+}
+
+.share-revoke-button {
+  background: #ef444414;
+  color: #fca5a5;
+  border: 1px solid #ef444440;
+}
+
+.share-revoke-button:hover:not(:disabled) {
+  background: #ef444429;
+}
+
+.generated-token {
+  padding: 15px;
+  background: #0b1320;
+  border-radius: 10px;
+  border: 1px solid #303e53;
+  display: grid;
+  gap: 13px;
+}
+
+.share-expiry {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #6ee7b7;
+  font-size: 11px;
+}
+
+.share-security-note {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  color: #94a3b8;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.share-security-note svg {
+  color: #34d399;
+  flex-shrink: 0;
+}
+
+.share-security-note p {
+  margin: 0;
+}
+
+.share-error,
+.share-notice {
+  margin-top: 15px;
+  padding: 12px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+
+.share-error {
+  color: #fca5a5;
+  background: #ef444414;
+  border: 1px solid #ef444433;
+}
+
+.share-notice {
+  color: #6ee7b7;
+  background: #10b98114;
+  border: 1px solid #10b98133;
+}
+
+@media (max-width: 1000px) {
+
+  .share-center-grid {
+    grid-template-columns: 1fr;
+  }
+}
