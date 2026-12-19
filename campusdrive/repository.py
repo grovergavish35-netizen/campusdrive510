@@ -14,7 +14,9 @@ from .errors import APIError, file_not_found
 
 from .models import (
     FileRecord,
+    FileVersion,
     LoginLimit,
+    RevokedLink,
     Role,
     Tenant,
     User
@@ -27,7 +29,9 @@ Owned = TypeVar(
     "Owned",
     User,
     FileRecord,
-    LoginLimit
+    FileVersion,
+    LoginLimit,
+    RevokedLink
 )
 
 
@@ -38,7 +42,6 @@ def write_transaction(
 
     with sessions() as session, session.begin():
 
-        # Prevent concurrent writes from bypassing quota checks.
         session.execute(text("BEGIN IMMEDIATE"))
 
         yield session
@@ -94,6 +97,45 @@ class _Scope:
 
         return result
 
+    def version(
+        self,
+        file_id: str,
+        version: int
+    ) -> FileVersion:
+
+        self.file(file_id)
+
+        result = self.session.scalar(
+            self.select(FileVersion).where(
+                FileVersion.file_id == file_id,
+                FileVersion.version == version
+            )
+        )
+
+        if result is None:
+            raise APIError(
+                404,
+                "version_not_found",
+                "File version not found"
+            )
+
+        return result
+
+    def versions(
+        self,
+        file_id: str
+    ) -> list[FileVersion]:
+
+        self.file(file_id)
+
+        return list(
+            self.session.scalars(
+                self.select(FileVersion)
+                .where(FileVersion.file_id == file_id)
+                .order_by(FileVersion.version)
+            )
+        )
+
     def add_user(
         self,
         email: str,
@@ -125,6 +167,54 @@ class _Scope:
         self.session.add(user)
 
         return user
+
+
+def backfill_versions(
+    sessions: SessionFactory
+) -> None:
+
+    with write_transaction(sessions) as session:
+
+        tenant_ids = list(
+            session.scalars(select(Tenant.id))
+        )
+
+        for tenant_id in tenant_ids:
+
+            scope = _Scope(session, tenant_id)
+
+            records = list(
+                session.scalars(
+                    scope.select(FileRecord)
+                )
+            )
+
+            for record in records:
+
+                existing = session.scalar(
+                    scope.select(FileVersion).where(
+                        FileVersion.file_id == record.id,
+                        FileVersion.version == record.version
+                    )
+                )
+
+                if existing is not None:
+                    continue
+
+                if record.version != 1:
+                    raise RuntimeError(
+                        "Missing version history for existing file"
+                    )
+
+                session.add(
+                    FileVersion(
+                        tenant_id=tenant_id,
+                        file_id=record.id,
+                        version=1,
+                        size_bytes=record.size_bytes,
+                        created_at=0
+                    )
+                )
 
 
 class TenantDirectory:
@@ -182,7 +272,10 @@ class TenantDirectory:
 
             return tenant, user
 
-    def find_id(self, slug: str) -> str | None:
+    def find_id(
+        self,
+        slug: str
+    ) -> str | None:
 
         with self.sessions() as session:
 
@@ -311,7 +404,10 @@ class TenantRepository:
                 )
             )
 
-    def get_file(self, file_id: str) -> FileRecord:
+    def get_file(
+        self,
+        file_id: str
+    ) -> FileRecord:
 
         with self.sessions() as session:
 
@@ -319,6 +415,31 @@ class TenantRepository:
                 session,
                 self.tenant_id
             ).file(file_id)
+
+    def list_versions(
+        self,
+        file_id: str
+    ) -> list[FileVersion]:
+
+        with self.sessions() as session:
+
+            return _Scope(
+                session,
+                self.tenant_id
+            ).versions(file_id)
+
+    def get_version(
+        self,
+        file_id: str,
+        version: int
+    ) -> FileVersion:
+
+        with self.sessions() as session:
+
+            return _Scope(
+                session,
+                self.tenant_id
+            ).version(file_id, version)
 
     def create_file(
         self,
@@ -328,15 +449,42 @@ class TenantRepository:
         storage: StorageBackend
     ) -> FileRecord:
 
-        file_id = str(uuid4())
-
-        key = object_key(
-            self.tenant_id,
-            file_id,
-            1
+        # Preserve Stage 1 behavior until API integration.
+        return self._upload(
+            filename,
+            size_bytes,
+            source,
+            storage,
+            allow_version=False
         )
 
-        stored = False
+    def upload_version(
+        self,
+        filename: str,
+        size_bytes: int,
+        source: BinaryIO,
+        storage: StorageBackend
+    ) -> FileRecord:
+
+        return self._upload(
+            filename,
+            size_bytes,
+            source,
+            storage,
+            allow_version=True
+        )
+
+    def _upload(
+        self,
+        filename: str,
+        size_bytes: int,
+        source: BinaryIO,
+        storage: StorageBackend,
+        *,
+        allow_version: bool
+    ) -> FileRecord:
+
+        stored_key: str | None = None
 
         try:
 
@@ -349,42 +497,66 @@ class TenantRepository:
 
                 tenant = scope.tenant()
 
-                existing = session.scalar(
+                record = session.scalar(
                     scope.select(FileRecord).where(
                         FileRecord.filename == filename
                     )
                 )
 
-                if existing is not None:
+                if record is not None and not allow_version:
                     raise APIError(
                         409,
                         "filename_exists",
                         "Filename already exists"
                     )
 
-                if (
-                    tenant.used_bytes + size_bytes
-                    > tenant.quota_bytes
-                ):
-                    raise APIError(
-                        413,
-                        "quota_exceeded",
-                        "Upload exceeds tenant storage quota"
+                self._check_quota(
+                    tenant,
+                    size_bytes
+                )
+
+                if record is None:
+
+                    record = FileRecord(
+                        tenant_id=self.tenant_id,
+                        id=str(uuid4()),
+                        filename=filename,
+                        size_bytes=size_bytes,
+                        version=1
                     )
 
-                record = FileRecord(
-                    tenant_id=self.tenant_id,
-                    id=file_id,
-                    filename=filename,
-                    size_bytes=size_bytes,
-                    version=1
+                    session.add(record)
+                    session.flush()
+
+                else:
+
+                    scope.version(
+                        record.id,
+                        record.version
+                    )
+
+                    record.version += 1
+                    record.size_bytes = size_bytes
+
+                key = object_key(
+                    self.tenant_id,
+                    record.id,
+                    record.version
                 )
 
                 storage.put(key, source)
 
-                stored = True
+                stored_key = key
 
-                session.add(record)
+                session.add(
+                    FileVersion(
+                        tenant_id=self.tenant_id,
+                        file_id=record.id,
+                        version=record.version,
+                        size_bytes=size_bytes,
+                        created_at=int(time.time())
+                    )
+                )
 
                 tenant.used_bytes += size_bytes
 
@@ -392,15 +564,83 @@ class TenantRepository:
 
         except Exception:
 
-            if stored:
+            if stored_key is not None:
+                self._cleanup(storage, stored_key)
 
-                try:
-                    storage.delete(key)
+            raise
 
-                except OSError:
-                    logging.getLogger(__name__).exception(
-                        "Could not clean up uncommitted object"
+    def restore_version(
+        self,
+        file_id: str,
+        version: int,
+        storage: StorageBackend
+    ) -> FileRecord:
+
+        stored_key: str | None = None
+
+        try:
+
+            with write_transaction(self.sessions) as session:
+
+                scope = _Scope(
+                    session,
+                    self.tenant_id
+                )
+
+                record = scope.file(file_id)
+
+                old_version = scope.version(
+                    file_id,
+                    version
+                )
+
+                tenant = scope.tenant()
+
+                self._check_quota(
+                    tenant,
+                    old_version.size_bytes
+                )
+
+                old_key = object_key(
+                    self.tenant_id,
+                    file_id,
+                    version
+                )
+
+                new_version = record.version + 1
+
+                new_key = object_key(
+                    self.tenant_id,
+                    file_id,
+                    new_version
+                )
+
+                with storage.get(old_key) as source:
+                    storage.put(new_key, source)
+
+                    stored_key = new_key
+
+                record.version = new_version
+                record.size_bytes = old_version.size_bytes
+
+                session.add(
+                    FileVersion(
+                        tenant_id=self.tenant_id,
+                        file_id=file_id,
+                        version=new_version,
+                        size_bytes=old_version.size_bytes,
+                        created_at=int(time.time())
                     )
+                )
+
+                tenant.used_bytes += old_version.size_bytes
+
+            return record
+
+        except Exception:
+
+            if stored_key is not None:
+                self._cleanup(storage, stored_key)
 
             raise
 
@@ -421,20 +661,61 @@ class TenantRepository:
 
             tenant = scope.tenant()
 
-            key = object_key(
-                self.tenant_id,
-                record.id,
-                record.version
+            versions = scope.versions(file_id)
+
+            scope.version(file_id, record.version)
+
+            keys = [
+                object_key(
+                    self.tenant_id,
+                    file_id,
+                    item.version
+                )
+                for item in versions
+            ]
+
+            total_size = sum(
+                item.size_bytes
+                for item in versions
             )
 
-            tenant.used_bytes -= record.size_bytes
+            tenant.used_bytes -= total_size
 
+            # Foreign-key cascade deletes version metadata.
             session.delete(record)
+
+        for key in keys:
+            self._cleanup(storage, key)
+
+    @staticmethod
+    def _check_quota(
+        tenant: Tenant,
+        size_bytes: int
+    ) -> None:
+
+        if size_bytes < 0:
+            raise ValueError("Invalid file size")
+
+        if (
+            tenant.used_bytes + size_bytes
+            > tenant.quota_bytes
+        ):
+            raise APIError(
+                413,
+                "quota_exceeded",
+                "Upload exceeds tenant storage quota"
+            )
+
+    @staticmethod
+    def _cleanup(
+        storage: StorageBackend,
+        key: str
+    ) -> None:
 
         try:
             storage.delete(key)
 
         except OSError:
             logging.getLogger(__name__).exception(
-                "Could not clean up deleted object"
+                "Could not clean up storage object"
             )
